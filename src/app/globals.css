@@ -45,3 +45,115 @@
     letter-spacing: -0.01em;
   }
 }
+
+/* Animaciones artesanales de barbería (Login y detalles interactivos) */
+@keyframes barber-pole-scroll {
+  0% {
+    transform: translateY(0);
+  }
+  100% {
+    transform: translateY(-28px);
+  }
+}
+
+@keyframes scissor-snip-top {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  45% {
+    transform: rotate(-18deg);
+  }
+}
+
+@keyframes scissor-snip-bottom {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  45% {
+    transform: rotate(18deg);
+  }
+}
+
+@keyframes razor-flip {
+  0%,
+  100% {
+    transform: rotate(0deg) scale(1);
+  }
+  40% {
+    transform: rotate(-14deg) scale(1.08);
+  }
+  75% {
+    transform: rotate(6deg) scale(1.03);
+  }
+}
+
+@keyframes comb-glide {
+  0%,
+  100% {
+    transform: translateX(0) rotate(0deg);
+  }
+  40% {
+    transform: translateX(4px) rotate(-8deg);
+  }
+  70% {
+    transform: translateX(-3px) rotate(5deg);
+  }
+}
+
+@keyframes mustache-wiggle {
+  0%,
+  100% {
+    transform: rotate(0deg) scale(1);
+  }
+  25% {
+    transform: rotate(-9deg) scale(1.08);
+  }
+  65% {
+    transform: rotate(9deg) scale(1.08);
+  }
+}
+
+@keyframes float-gentle {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+.animate-barber-pole {
+  animation: barber-pole-scroll 5s linear infinite;
+}
+
+.animate-scissor-top {
+  transform-origin: 24px 24px;
+  animation: scissor-snip-top 0.45s ease-in-out 2;
+}
+
+.animate-scissor-bottom {
+  transform-origin: 24px 24px;
+  animation: scissor-snip-bottom 0.45s ease-in-out 2;
+}
+
+.animate-razor-flip {
+  transform-origin: center;
+  animation: razor-flip 0.55s ease-in-out;
+}
+
+.animate-comb-glide {
+  transform-origin: center;
+  animation: comb-glide 0.55s ease-in-out;
+}
+
+.animate-mustache-wiggle {
+  transform-origin: center;
+  animation: mustache-wiggle 0.55s ease-in-out;
+}
+
+.animate-float-gentle {
+  animation: float-gentle 3.4s ease-in-out infinite;
+}

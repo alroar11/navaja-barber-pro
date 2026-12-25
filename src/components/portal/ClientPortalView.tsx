@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
-import {
+import Image from "next/image";
+import { useEffect, useState, type FormEvent } from "react";import {
   APPOINTMENT_STATUS_LABELS,
   ApiClientError,
   TIME_SLOTS,
@@ -46,7 +46,7 @@ export function ClientPortalView({ user, onLogout }: ClientPortalViewProps) {
   // Formulario de reserva del cliente
   const [date, setDate] = useState<string>(getTodayLocalISO);
   const [startTime, setStartTime] = useState("16:00");
-  const [serviceCode, setServiceCode] = useState("COMBO_NAVAJA");
+  const [serviceCode, setServiceCode] = useState("");
   const [barberId, setBarberId] = useState("");
   const [chairId, setChairId] = useState("");
   const [notes, setNotes] = useState("");
@@ -56,10 +56,15 @@ export function ClientPortalView({ user, onLogout }: ClientPortalViewProps) {
   const [voucherMethods, setVoucherMethods] = useState<
     Record<string, PaymentMethod>
   >({});
-const loadPortal = useCallback(async () => {
+async function loadPortal() {
+    setLoading(true);
     try {
       const data = await apiRequest<ClientPortalResponse>("/api/portal");
       setPortal(data);
+      setServiceCode((prev) => {
+        if (prev && data.services.some((s) => s.code === prev)) return prev;
+        return data.services[0]?.code ?? "";
+      });
       setBarberId((prev) => prev || data.barbers[0]?.id || "");
       setChairId((prev) => prev || data.chairs[0]?.id || "");
     } catch (error: unknown) {
@@ -77,20 +82,24 @@ const loadPortal = useCallback(async () => {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }
 
   useEffect(() => {
-    let active = true;
+    let cancelled = false;
 
-    apiRequest<ClientPortalResponse>("/api/portal")
-      .then((data) => {
-        if (!active) return;
+    async function initPortal() {
+      try {
+        const data = await apiRequest<ClientPortalResponse>("/api/portal");
+        if (cancelled) return;
         setPortal(data);
+        setServiceCode((prev) => {
+          if (prev && data.services.some((s) => s.code === prev)) return prev;
+          return data.services[0]?.code ?? "";
+        });
         setBarberId((prev) => prev || data.barbers[0]?.id || "");
         setChairId((prev) => prev || data.chairs[0]?.id || "");
-      })
-      .catch((error: unknown) => {
-        if (!active) return;
+      } catch (error: unknown) {
+        if (cancelled) return;
         if (error instanceof ApiClientError) {
           setFeedback({
             type: "error",
@@ -102,13 +111,17 @@ const loadPortal = useCallback(async () => {
             text: "No se pudo cargar tu portal de cliente.",
           });
         }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    }
+
+    void initPortal();
 
     return () => {
-      active = false;
+      cancelled = true;
     };
   }, []);
   
@@ -192,17 +205,34 @@ const loadPortal = useCallback(async () => {
     }
   }
 
+  const shopName = portal?.settings?.shopName ?? "Navaja & Co.";
+  const logoDataUrl = portal?.settings?.logoDataUrl ?? null;
+
   return (
     <div className="min-h-screen pb-14">
       <header className="sticky top-0 z-20 border-b border-sand bg-linen/95 backdrop-blur-xs">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-3.5 sm:px-8">
-          <div>
-            <h1 className="font-serif text-2xl leading-none font-semibold text-ink">
-              Navaja &amp; Co.
-            </h1>
-            <p className="mt-0.5 font-mono text-[10px] tracking-widest text-brass-deep uppercase">
-              Portal Personal del Cliente
-            </p>
+          <div className="flex items-center gap-3">
+            {logoDataUrl ? (
+              <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-sand bg-bone p-1">
+                <Image
+                  src={logoDataUrl}
+                  alt={`Logo de ${shopName}`}
+                  width={40}
+                  height={40}
+                  unoptimized
+                  className="h-full w-full object-contain"
+                />
+              </div>
+            ) : null}
+            <div>
+              <h1 className="font-serif text-2xl leading-none font-semibold text-ink">
+                {shopName}
+              </h1>
+              <p className="mt-0.5 font-mono text-[10px] tracking-widest text-brass-deep uppercase">
+                Portal Personal del Cliente
+              </p>
+            </div>
           </div>
 
           <div className="flex items-center gap-3">
@@ -323,7 +353,9 @@ const loadPortal = useCallback(async () => {
                     >
                       {portal.barbers.map((barber) => (
                         <option key={barber.id} value={barber.id}>
-                          {barber.name}
+                          {barber.specialty
+                            ? `${barber.name} · ${barber.specialty}`
+                            : barber.name}
                         </option>
                       ))}
                     </select>
@@ -361,7 +393,7 @@ const loadPortal = useCallback(async () => {
 
                 <button
                   type="submit"
-                  disabled={busyKey === "book"}
+                  disabled={busyKey === "book" || !serviceCode}
                   className="w-full cursor-pointer rounded-lg bg-ink px-4 py-2.5 text-xs font-semibold tracking-wide text-linen transition hover:bg-espresso disabled:opacity-50"
                 >
                   {busyKey === "book" ? "Confirmando..." : "Reservar mi cita"}

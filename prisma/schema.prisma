@@ -15,6 +15,8 @@ model User {
   passwordHash        String
   role                String        @default("CLIENTE")
   active              Boolean       @default(true)
+  specialty           String?
+  commissionRate      Float         @default(0.4)
   createdAt           DateTime      @default(now())
   updatedAt           DateTime      @updatedAt
 
@@ -24,6 +26,7 @@ model User {
   createdAppointments Appointment[] @relation("CreatedAppointments")
   approvedPayments    Payment[]     @relation("ApprovedPayments")
   commissions         Commission[]
+  cashClosings        CashClosing[]
 }
 
 // 2. CRM de clientes y leads (duplicados bloqueados por teléfono y correo)
@@ -109,7 +112,7 @@ model Payment {
   updatedAt      DateTime    @updatedAt
 }
 
-// 6. Candado financiero de comisiones (40% del precio neto, nace BLOQUEADA)
+// 6. Candado financiero de comisiones (nace BLOQUEADA -> LIBERADA -> PAGADA)
 model Commission {
   id            String      @id @default(cuid())
   appointmentId String      @unique
@@ -118,10 +121,68 @@ model Commission {
   barber        User        @relation(fields: [barberId], references: [id])
   rate          Float       @default(0.4)
   amount        Float
-  status        String      @default("BLOQUEADA") // BLOQUEADA | LIBERADA
+  status        String      @default("BLOQUEADA") // BLOQUEADA | LIBERADA | PAGADA
   releasedAt    DateTime?
+  paidAt        DateTime?
   createdAt     DateTime    @default(now())
   updatedAt     DateTime    @updatedAt
 
   @@index([barberId, status])
+}
+
+// 7. Identidad y configuración general del negocio (registro único "default")
+model ShopSettings {
+  id                    String   @id @default("default")
+  shopName              String   @default("Navaja & Co.")
+  tagline               String   @default("Atelier de Barbería Contemporánea")
+  logoDataUrl           String?
+  address               String   @default("Av. Larco 450, Miraflores")
+  phone                 String   @default("+51 987 654 321")
+  openHour              String   @default("09:00")
+  closeHour             String   @default("20:00")
+  defaultCommissionRate Float    @default(0.4)
+  updatedAt             DateTime @updatedAt
+}
+
+// 8. Catálogo dinámico de cortes y servicios administrado por ADMIN
+model Service {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  name        String
+  description String
+  durationMin Int      @default(45)
+  basePrice   Float
+  category    String   @default("CORTE") // CORTE | BARBA | COMBO | RITUAL
+  active      Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([active, sortOrder])
+}
+model CashClosing {
+  id                    String   @id @default(cuid())
+  date                  String   @unique // Formato YYYY-MM-DD
+  openingBalance        Float    @default(0)
+  totalCash             Float    @default(0)
+  totalYape             Float    @default(0)
+  totalPlin             Float    @default(0)
+  totalCard             Float    @default(0)
+  totalTransfer         Float    @default(0)
+  totalRevenue          Float    @default(0)
+  expectedCash          Float    @default(0)
+  countedCash           Float    @default(0)
+  cashDifference        Float    @default(0)
+  releasedCommissions   Float    @default(0)
+  blockedCommissions    Float    @default(0)
+  netForShop            Float    @default(0)
+  appointmentsCount     Int      @default(0)
+  approvedPaymentsCount Int      @default(0)
+  commissionsSettled    Boolean  @default(false)
+  notes                 String?
+  closedById            String
+  closedBy              User     @relation(fields: [closedById], references: [id])
+  closedAt              DateTime @default(now())
+
+  @@index([closedAt])
 }

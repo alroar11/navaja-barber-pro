@@ -1,3 +1,4 @@
+import type { ServiceCategory, StaffRole } from "@/modules/admin/admin.service";
 import type { SessionUser, UserRole } from "@/modules/auth/types";
 import type { ClientStage } from "@/modules/crm/crm.service";
 import type {
@@ -12,10 +13,56 @@ export type {
   ChairStatus,
   ClientStage,
   PaymentMethod,
+  ServiceCategory,
   ServiceDefinition,
   SessionUser,
+  StaffRole,
   UserRole,
 };
+
+export interface ShopSettingsDTO {
+  id: string;
+  shopName: string;
+  tagline: string;
+  logoDataUrl: string | null;
+  address: string;
+  phone: string;
+  openHour: string;
+  closeHour: string;
+  defaultCommissionRate: number;
+  updatedAt?: string;
+}
+
+export interface ServiceDTO {
+  id: string;
+  code: string;
+  name: string;
+  description: string;
+  durationMin: number;
+  basePrice: number;
+  category: ServiceCategory;
+  active: boolean;
+  sortOrder: number;
+}
+
+export interface StaffMemberDTO {
+  id: string;
+  name: string;
+  email: string;
+  role: StaffRole;
+  active: boolean;
+  specialty: string | null;
+  commissionRate: number;
+  createdAt: string;
+  assignedChairs?: Array<{
+    id: string;
+    code: string;
+    name: string;
+  }>;
+  _count?: {
+    barberAppointments: number;
+  };
+}
 
 export interface ChairDTO {
   id: string;
@@ -28,6 +75,7 @@ export interface ChairDTO {
     id: string;
     name: string;
     email: string;
+    specialty?: string | null;
   } | null;
 }
 
@@ -80,11 +128,13 @@ export interface AppointmentDTO {
     phone: string;
     email: string;
     stage?: string;
+    notes?: string | null;
   };
   barber: {
     id: string;
     name: string;
     email?: string;
+    specialty?: string | null;
   };
   chair: {
     id: string;
@@ -111,7 +161,13 @@ export interface DailyBoardResponse {
   date: string;
   chairs: ChairDTO[];
   appointments: AppointmentDTO[];
-  barbers: Array<{ id: string; name: string; email: string }>;
+  barbers: Array<{
+    id: string;
+    name: string;
+    email: string;
+    specialty?: string | null;
+    commissionRate?: number;
+  }>;
   clients: Array<{
     id: string;
     fullName: string;
@@ -119,7 +175,8 @@ export interface DailyBoardResponse {
     email: string;
     stage: ClientStage;
   }>;
-  services: readonly ServiceDefinition[];
+  services: readonly ServiceDTO[];
+  settings?: ShopSettingsDTO;
   metrics: BoardMetricsDTO;
   queryTimeMs: number;
 }
@@ -149,7 +206,7 @@ export interface PortalAppointmentDTO {
   discountPercent: number;
   netPrice: number;
   status: AppointmentStatus;
-  barber: { id: string; name: string };
+  barber: { id: string; name: string; specialty?: string | null };
   chair: { id: string; code: string; name: string; zone: string };
   payment: {
     id: string;
@@ -171,7 +228,7 @@ export interface ClientPortalResponse {
     notes: string | null;
   };
   appointments: PortalAppointmentDTO[];
-  barbers: Array<{ id: string; name: string }>;
+  barbers: Array<{ id: string; name: string; specialty?: string | null }>;
   chairs: Array<{
     id: string;
     code: string;
@@ -180,7 +237,8 @@ export interface ClientPortalResponse {
     status: ChairStatus;
     barberId: string | null;
   }>;
-  services: readonly ServiceDefinition[];
+  services: readonly ServiceDTO[];
+  settings?: ShopSettingsDTO;
 }
 
 export class ApiClientError extends Error {
@@ -250,6 +308,19 @@ export const ROLE_LABELS: Record<UserRole, string> = {
   CLIENTE: "Portal Cliente",
 };
 
+export const STAFF_ROLE_LABELS: Record<StaffRole, string> = {
+  ADMIN: "Administrador",
+  RECEPCION: "Recepción",
+  BARBERO: "Barbero",
+};
+
+export const SERVICE_CATEGORY_LABELS: Record<ServiceCategory, string> = {
+  CORTE: "Corte",
+  BARBA: "Barba",
+  COMBO: "Combo",
+  RITUAL: "Ritual",
+};
+
 export const APPOINTMENT_STATUS_LABELS: Record<AppointmentStatus, string> = {
   CONFIRMADA: "Confirmada",
   EN_ATENCION: "En atención",
@@ -279,3 +350,65 @@ export const TIME_SLOTS: readonly string[] = [
   "18:00",
   "19:00",
 ] as const;
+
+export interface BarberCommissionSummaryDTO {
+  barberId: string;
+  barberName: string;
+  completedCount: number;
+  releasedAmount: number;
+  paidAmount: number;
+  blockedAmount: number;
+}
+
+export interface DailyCashSnapshotDTO {
+  totalCash: number;
+  totalYape: number;
+  totalPlin: number;
+  totalCard: number;
+  totalTransfer: number;
+  totalRevenue: number;
+  releasedCommissions: number;
+  paidCommissions: number;
+  blockedCommissions: number;
+  netForShop: number;
+  appointmentsCount: number;
+  completedAppointmentsCount: number;
+  approvedPaymentsCount: number;
+  pendingVouchersCount: number;
+  barberBreakdown: BarberCommissionSummaryDTO[];
+}
+
+export interface CashClosingRecordDTO {
+  id: string;
+  date: string;
+  openingBalance: number;
+  totalCash: number;
+  totalYape: number;
+  totalPlin: number;
+  totalCard: number;
+  totalTransfer: number;
+  totalRevenue: number;
+  expectedCash: number;
+  countedCash: number;
+  cashDifference: number;
+  releasedCommissions: number;
+  blockedCommissions: number;
+  netForShop: number;
+  appointmentsCount: number;
+  approvedPaymentsCount: number;
+  commissionsSettled: boolean;
+  notes: string | null;
+  closedAt: string;
+  closedBy: {
+    id: string;
+    name: string;
+    role: string;
+  };
+}
+
+export interface DailyCashSummaryResponse {
+  date: string;
+  snapshot: DailyCashSnapshotDTO;
+  closing: CashClosingRecordDTO | null;
+  history: CashClosingRecordDTO[];
+}

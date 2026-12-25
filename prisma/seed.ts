@@ -14,7 +14,75 @@ function getTodayISO(): string {
 async function main(): Promise<void> {
   const defaultPasswordHash = await bcrypt.hash("Navaja2026!", 10);
 
-  // 1. Usuarios base (4 roles reales + segundo barbero para pruebas de aislamiento)
+  // 0. Configuración inicial de la barbería (singleton "default")
+  await prisma.shopSettings.upsert({
+    where: { id: "default" },
+    update: {},
+    create: {
+      id: "default",
+      shopName: "Navaja & Co.",
+      tagline: "Atelier de Barbería Contemporánea",
+      logoDataUrl: null,
+      address: "Av. Larco 450, Miraflores",
+      phone: "+51 987 654 321",
+      openHour: "09:00",
+      closeHour: "20:00",
+      defaultCommissionRate: 0.4,
+    },
+  });
+
+  // 0.1 Catálogo inicial de servicios en base de datos
+  const initialServices = [
+    {
+      code: "CORTE_CLASICO",
+      name: "Corte Clásico Editorial",
+      description: "Tijera, máquina de precisión, lavado tibio y peinado artesanal.",
+      durationMin: 45,
+      basePrice: 50,
+      category: "CORTE",
+      sortOrder: 1,
+    },
+    {
+      code: "BARBA_RITUAL",
+      name: "Ritual de Barba & Toalla Caliente",
+      description: "Perfilado a navaja libre, vapor aromático y aceite de cedro.",
+      durationMin: 30,
+      basePrice: 40,
+      category: "BARBA",
+      sortOrder: 2,
+    },
+    {
+      code: "COMBO_NAVAJA",
+      name: "Combo Navaja & Co. (Corte + Barba)",
+      description: "Experiencia completa de corte editorial más ritual de barba.",
+      durationMin: 45,
+      basePrice: 80,
+      category: "COMBO",
+      sortOrder: 3,
+    },
+    {
+      code: "AFEITADO_TRADICIONAL",
+      name: "Afeitado Tradicional de Maestro",
+      description: "Espuma batida en brocha de tejón, doble pasada y bálsamo frío.",
+      durationMin: 30,
+      basePrice: 45,
+      category: "RITUAL",
+      sortOrder: 4,
+    },
+  ];
+
+  for (const svc of initialServices) {
+    await prisma.service.upsert({
+      where: { code: svc.code },
+      update: {},
+      create: {
+        ...svc,
+        active: true,
+      },
+    });
+  }
+
+  // 1. Usuarios base (4 roles reales + especialidades de barberos)
   const admin = await prisma.user.upsert({
     where: { email: "admin@navajaco.pe" },
     update: { name: "Giancarlo Robles", role: "ADMIN", active: true },
@@ -23,6 +91,8 @@ async function main(): Promise<void> {
       email: "admin@navajaco.pe",
       passwordHash: defaultPasswordHash,
       role: "ADMIN",
+      specialty: "Dirección & Estrategia",
+      commissionRate: 0.4,
     },
   });
 
@@ -34,28 +104,44 @@ async function main(): Promise<void> {
       email: "recepcion@navajaco.pe",
       passwordHash: defaultPasswordHash,
       role: "RECEPCION",
+      specialty: "Recepción & Experiencia",
+      commissionRate: 0.4,
     },
   });
 
   const barbero1 = await prisma.user.upsert({
     where: { email: "barbero1@navajaco.pe" },
-    update: { name: "Mateo Vargas", role: "BARBERO", active: true },
+    update: {
+      name: "Mateo Vargas",
+      role: "BARBERO",
+      active: true,
+      specialty: "Fade Editorial & Tijera Clásica",
+    },
     create: {
       name: "Mateo Vargas",
       email: "barbero1@navajaco.pe",
       passwordHash: defaultPasswordHash,
       role: "BARBERO",
+      specialty: "Fade Editorial & Tijera Clásica",
+      commissionRate: 0.4,
     },
   });
 
   const barbero2 = await prisma.user.upsert({
     where: { email: "barbero2@navajaco.pe" },
-    update: { name: "Diego Salvatierra", role: "BARBERO", active: true },
+    update: {
+      name: "Diego Salvatierra",
+      role: "BARBERO",
+      active: true,
+      specialty: "Navaja Libre & Ritual de Barba",
+    },
     create: {
       name: "Diego Salvatierra",
       email: "barbero2@navajaco.pe",
       passwordHash: defaultPasswordHash,
       role: "BARBERO",
+      specialty: "Navaja Libre & Ritual de Barba",
+      commissionRate: 0.4,
     },
   });
 
@@ -253,14 +339,9 @@ async function main(): Promise<void> {
     },
   });
 
-  console.log("Seed completado correctamente para Navaja & Co.");
+  console.log("Seed v2.0 completado correctamente para Navaja & Co.");
   console.log(`Fecha operativa cargada: ${today}`);
-  console.log("Cuentas de prueba (clave común: Navaja2026!):");
-  console.log("- ADMIN:     admin@navajaco.pe");
-  console.log("- RECEPCION: recepcion@navajaco.pe");
-  console.log("- BARBERO 1: barbero1@navajaco.pe");
-  console.log("- BARBERO 2: barbero2@navajaco.pe");
-  console.log("- CLIENTE:   cliente@navajaco.pe");
+  console.log("Configuración de marca y 4 servicios iniciales sincronizados.");
 }
 
 main()

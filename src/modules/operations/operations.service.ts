@@ -7,14 +7,13 @@ import {
   notFound,
 } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
+import { getShopSettings } from "@/modules/admin/admin.service";
 import { assertRole } from "@/modules/auth/session";
 import type { SessionUser } from "@/modules/auth/types";
 import {
   COMMISSION_RATE,
   MAX_AUTO_DISCOUNT_PERCENT,
-  SERVICE_CATALOG,
   addMinutesToTime,
-  findServiceByCode,
   getTodayISO,
   isAppointmentStatus,
   isChairStatus,
@@ -56,57 +55,92 @@ export async function getDailyBoard(session: SessionUser, dateParam?: string) {
   const startedAt = performance.now();
   const isBarber = session.role === "BARBERO";
 
-  const [chairs, appointments, barbers, clients] = await Promise.all([
-    prisma.chair.findMany({
-      include: {
-        barber: {
-          select: { id: true, name: true, email: true },
-        },
-      },
-      orderBy: { code: "asc" },
-    }),
-    prisma.appointment.findMany({
-      where: {
-        date,
-        ...(isBarber ? { barberId: session.userId } : {}),
-      },
-      include: {
-        client: {
-          select: { id: true, fullName: true, phone: true, email: true, stage: true },
-        },
-        barber: {
-          select: { id: true, name: true, email: true },
-        },
-        chair: {
-          select: { id: true, code: true, name: true, zone: true, status: true },
-        },
-        payment: {
-          include: {
-            approvedBy: {
-              select: { id: true, name: true },
-            },
+  const [chairs, appointments, barbers, clients, services, settings] =
+    await Promise.all([
+      prisma.chair.findMany({
+        include: {
+          barber: {
+            select: { id: true, name: true, email: true, specialty: true },
           },
         },
-        commission: true,
-      },
-      orderBy: [{ startTime: "asc" }],
-    }),
-    prisma.user.findMany({
-      where: { role: "BARBERO", active: true },
-      select: { id: true, name: true, email: true },
-      orderBy: { name: "asc" },
-    }),
-    prisma.client.findMany({
-      select: { id: true, fullName: true, phone: true, email: true, stage: true },
-      orderBy: { fullName: "asc" },
-    }),
-  ]);
+        orderBy: { code: "asc" },
+      }),
+      prisma.appointment.findMany({
+        where: {
+          date,
+          ...(isBarber ? { barberId: session.userId } : {}),
+        },
+        include: {
+          client: {
+            select: {
+              id: true,
+              fullName: true,
+              phone: true,
+              email: true,
+              stage: true,
+              notes: true,
+            },
+          },
+          barber: {
+            select: { id: true, name: true, email: true, specialty: true },
+          },
+          chair: {
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              zone: true,
+              status: true,
+            },
+          },
+          payment: {
+            include: {
+              approvedBy: {
+                select: { id: true, name: true },
+              },
+            },
+          },
+          commission: true,
+        },
+        orderBy: [{ startTime: "asc" }],
+      }),
+      prisma.user.findMany({
+        where: { role: "BARBERO", active: true },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          specialty: true,
+          commissionRate: true,
+        },
+        orderBy: { name: "asc" },
+      }),
+      prisma.client.findMany({
+        select: {
+          id: true,
+          fullName: true,
+          phone: true,
+          email: true,
+          stage: true,
+        },
+        orderBy: { fullName: "asc" },
+      }),
+      prisma.service.findMany({
+        where: { active: true },
+        orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+      }),
+      getShopSettings(),
+    ]);
 
   const metrics = {
     totalAppointments: appointments.length,
-    completedAppointments: appointments.filter((a) => a.status === "COMPLETADA").length,
-    pendingApprovalDiscounts: appointments.filter((a) => a.approvalRequired).length,
-    pendingVouchers: appointments.filter((a) => a.payment?.status === "REGISTRADO").length,
+    completedAppointments: appointments.filter((a) => a.status === "COMPLETADA")
+      .length,
+    pendingApprovalDiscounts: appointments.filter((a) => a.approvalRequired)
+      .length,
+    pendingVouchers: appointments.filter(
+      (a) => a.payment?.status === "REGISTRADO",
+    ).length,
     approvedRevenue: roundMoney(
       appointments
         .filter((a) => a.payment?.status === "APROBADO")
@@ -132,7 +166,8 @@ export async function getDailyBoard(session: SessionUser, dateParam?: string) {
     appointments,
     barbers,
     clients,
-    services: SERVICE_CATALOG,
+    services,
+    settings,
     metrics,
     queryTimeMs,
   };
@@ -146,7 +181,10 @@ export async function updateChairStatus(
   assertRole(session, ["ADMIN", "RECEPCION", "BARBERO"]);
 
   if (!isChairStatus(status)) {
-    throw badRequest("El estado del sillón no es válido.", "INVALID_CHAIR_STATUS");
+    throw badRequest(
+      "El estado del sillón no es válido.",
+      "INVALID_CHAIR_STATUS",
+    );
   }
 
   const chair = await prisma.chair.findUnique({ where: { id: chairId } });
@@ -155,14 +193,16 @@ export async function updateChairStatus(
   }
 
   if (session.role === "BARBERO" && chair.barberId !== session.userId) {
-    throw forbidden("Solo puedes cambiar el estado de los sillones asignados a ti.");
+    throw forbidden(
+      "Solo puedes cambiar el estado de los sillones asignados a ti.",
+    );
   }
 
   return prisma.chair.update({
     where: { id: chairId },
     data: { status },
     include: {
-      barber: { select: { id: true, name: true, email: true } },
+      barber: { select: { id: true, name: true, email: true, specialty: true } },
     },
   });
 }
@@ -177,12 +217,10 @@ export async function createAppointment(
     throw badRequest("La fecha debe tener formato YYYY-MM-DD.", "INVALID_DATE");
   }
   if (!isValidTimeHHmm(input.startTime)) {
-    throw badRequest("La hora de inicio debe tener formato HH:mm.", "INVALID_TIME");
-  }
-
-  const service = findServiceByCode(input.serviceCode);
-  if (!service) {
-    throw badRequest("El servicio seleccionado no existe en el catálogo.", "INVALID_SERVICE");
+    throw badRequest(
+      "La hora de inicio debe tener formato HH:mm.",
+      "INVALID_TIME",
+    );
   }
 
   const discountPercent = input.discountPercent ?? 0;
@@ -192,16 +230,23 @@ export async function createAppointment(
     discountPercent < 0 ||
     discountPercent > 100
   ) {
-    throw badRequest("El descuento debe estar entre 0% y 100%.", "INVALID_DISCOUNT");
+    throw badRequest(
+      "El descuento debe estar entre 0% y 100%.",
+      "INVALID_DISCOUNT",
+    );
   }
 
   let resolvedClientId: string;
   if (session.role === "CLIENTE") {
     if (!session.clientId) {
-      throw forbidden("Tu cuenta de cliente no tiene un perfil CRM vinculado.");
+      throw forbidden(
+        "Tu cuenta de cliente no tiene un perfil CRM vinculado.",
+      );
     }
     if (input.clientId && input.clientId !== session.clientId) {
-      throw forbidden("Un cliente solo puede crear reservas para su propio perfil.");
+      throw forbidden(
+        "Un cliente solo puede crear reservas para su propio perfil.",
+      );
     }
     if (discountPercent > 0) {
       throw forbidden("Un cliente no puede aplicarse descuentos manuales.");
@@ -209,16 +254,25 @@ export async function createAppointment(
     resolvedClientId = session.clientId;
   } else {
     if (!input.clientId) {
-      throw badRequest("Debes seleccionar un cliente para la reserva.", "MISSING_CLIENT");
+      throw badRequest(
+        "Debes seleccionar un cliente para la reserva.",
+        "MISSING_CLIENT",
+      );
     }
     resolvedClientId = input.clientId;
   }
 
-  const [client, barber, chair] = await Promise.all([
-    prisma.client.findUnique({ where: { id: resolvedClientId }, select: { id: true } }),
+  const [service, client, barber, chair] = await Promise.all([
+    prisma.service.findUnique({
+      where: { code: input.serviceCode.trim() },
+    }),
+    prisma.client.findUnique({
+      where: { id: resolvedClientId },
+      select: { id: true },
+    }),
     prisma.user.findUnique({
       where: { id: input.barberId },
-      select: { id: true, role: true, active: true },
+      select: { id: true, role: true, active: true, commissionRate: true },
     }),
     prisma.chair.findUnique({
       where: { id: input.chairId },
@@ -226,22 +280,41 @@ export async function createAppointment(
     }),
   ]);
 
+  if (!service) {
+    throw badRequest(
+      "El servicio seleccionado no existe en el catálogo.",
+      "INVALID_SERVICE",
+    );
+  }
+  if (!service.active) {
+    throw badRequest(
+      "El servicio seleccionado se encuentra inactivo en el catálogo.",
+      "SERVICE_INACTIVE",
+    );
+  }
   if (!client) {
     throw notFound("El cliente especificado no existe.", "CLIENT_NOT_FOUND");
   }
   if (!barber || barber.role !== "BARBERO" || !barber.active) {
-    throw badRequest("El barbero seleccionado no está disponible.", "INVALID_BARBER");
+    throw badRequest(
+      "El barbero seleccionado no está disponible.",
+      "INVALID_BARBER",
+    );
   }
   if (!chair) {
     throw notFound("El sillón especificado no existe.", "CHAIR_NOT_FOUND");
   }
   if (chair.status === "MANTENIMIENTO") {
-    throw conflict("El sillón seleccionado se encuentra en mantenimiento.", "CHAIR_IN_MAINTENANCE");
+    throw conflict(
+      "El sillón seleccionado se encuentra en mantenimiento.",
+      "CHAIR_IN_MAINTENANCE",
+    );
   }
 
   const endTime = addMinutesToTime(input.startTime, service.durationMin);
   const netPrice = roundMoney(service.basePrice * (1 - discountPercent / 100));
-  const commissionAmount = roundMoney(netPrice * COMMISSION_RATE);
+  const effectiveRate = barber.commissionRate ?? COMMISSION_RATE;
+  const commissionAmount = roundMoney(netPrice * effectiveRate);
   const approvalRequired =
     discountPercent > MAX_AUTO_DISCOUNT_PERCENT && session.role !== "ADMIN";
 
@@ -272,7 +345,7 @@ export async function createAppointment(
         data: {
           appointmentId: appointment.id,
           barberId: input.barberId,
-          rate: COMMISSION_RATE,
+          rate: effectiveRate,
           amount: commissionAmount,
           status: "BLOQUEADA",
         },
@@ -281,7 +354,9 @@ export async function createAppointment(
       return tx.appointment.findUniqueOrThrow({
         where: { id: appointment.id },
         include: {
-          client: { select: { id: true, fullName: true, phone: true, email: true } },
+          client: {
+            select: { id: true, fullName: true, phone: true, email: true },
+          },
           barber: { select: { id: true, name: true, email: true } },
           chair: { select: { id: true, code: true, name: true, status: true } },
           payment: true,
@@ -310,7 +385,10 @@ export async function updateAppointmentStatus(
   assertRole(session, ["ADMIN", "RECEPCION", "BARBERO"]);
 
   if (!isAppointmentStatus(nextStatus)) {
-    throw badRequest("El estado de cita indicado no es válido.", "INVALID_STATUS");
+    throw badRequest(
+      "El estado de cita indicado no es válido.",
+      "INVALID_STATUS",
+    );
   }
 
   return prisma.$transaction(async (tx) => {
@@ -327,7 +405,10 @@ export async function updateAppointmentStatus(
       throw notFound("La cita solicitada no existe.", "APPOINTMENT_NOT_FOUND");
     }
 
-    if (session.role === "BARBERO" && appointment.barberId !== session.userId) {
+    if (
+      session.role === "BARBERO" &&
+      appointment.barberId !== session.userId
+    ) {
       throw forbidden(
         "Un barbero solo puede gestionar el estado de sus propias citas.",
         "BARBER_ISOLATION_VIOLATION",
@@ -335,7 +416,10 @@ export async function updateAppointmentStatus(
     }
 
     if (appointment.status === "CANCELADA" && nextStatus !== "CANCELADA") {
-      throw badRequest("No se puede reactivar una cita cancelada.", "APPOINTMENT_CANCELLED");
+      throw badRequest(
+        "No se puede reactivar una cita cancelada.",
+        "APPOINTMENT_CANCELLED",
+      );
     }
 
     await tx.appointment.update({
@@ -343,7 +427,10 @@ export async function updateAppointmentStatus(
       data: { status: nextStatus },
     });
 
-    if (nextStatus === "EN_ATENCION" && appointment.chair.status !== "MANTENIMIENTO") {
+    if (
+      nextStatus === "EN_ATENCION" &&
+      appointment.chair.status !== "MANTENIMIENTO"
+    ) {
       await tx.chair.update({
         where: { id: appointment.chairId },
         data: { status: "OCUPADO" },
@@ -363,7 +450,7 @@ export async function updateAppointmentStatus(
       nextStatus === "COMPLETADA" &&
       appointment.payment?.status === "APROBADO" &&
       appointment.commission &&
-      appointment.commission.status !== "LIBERADA"
+      appointment.commission.status === "BLOQUEADA"
     ) {
       await tx.commission.update({
         where: { id: appointment.commission.id },
@@ -377,7 +464,9 @@ export async function updateAppointmentStatus(
     return tx.appointment.findUniqueOrThrow({
       where: { id: appointmentId },
       include: {
-        client: { select: { id: true, fullName: true, phone: true, email: true } },
+        client: {
+          select: { id: true, fullName: true, phone: true, email: true },
+        },
         barber: { select: { id: true, name: true, email: true } },
         chair: { select: { id: true, code: true, name: true, status: true } },
         payment: true,
@@ -394,7 +483,10 @@ export async function registerPayment(
   assertRole(session, ["ADMIN", "RECEPCION", "CLIENTE"]);
 
   if (!isPaymentMethod(input.method)) {
-    throw badRequest("El método de pago no es válido.", "INVALID_PAYMENT_METHOD");
+    throw badRequest(
+      "El método de pago no es válido.",
+      "INVALID_PAYMENT_METHOD",
+    );
   }
 
   const voucherCode = input.voucherCode.trim().toUpperCase();
@@ -411,10 +503,16 @@ export async function registerPayment(
   });
 
   if (!appointment) {
-    throw notFound("La cita asociada al pago no existe.", "APPOINTMENT_NOT_FOUND");
+    throw notFound(
+      "La cita asociada al pago no existe.",
+      "APPOINTMENT_NOT_FOUND",
+    );
   }
 
-  if (session.role === "CLIENTE" && appointment.clientId !== session.clientId) {
+  if (
+    session.role === "CLIENTE" &&
+    appointment.clientId !== session.clientId
+  ) {
     throw forbidden(
       "Solo puedes registrar vouchers para tus propias citas.",
       "CLIENT_ISOLATION_VIOLATION",
@@ -433,7 +531,9 @@ export async function registerPayment(
   }
 
   const amount =
-    input.amount !== undefined ? roundMoney(input.amount) : appointment.netPrice;
+    input.amount !== undefined
+      ? roundMoney(input.amount)
+      : appointment.netPrice;
   if (typeof amount !== "number" || Number.isNaN(amount) || amount <= 0) {
     throw badRequest("El monto del pago debe ser mayor a 0.", "INVALID_AMOUNT");
   }
@@ -488,7 +588,10 @@ export async function approvePayment(session: SessionUser, paymentId: string) {
     }
 
     if (payment.status === "APROBADO") {
-      throw conflict("Este pago ya se encuentra aprobado.", "PAYMENT_ALREADY_APPROVED");
+      throw conflict(
+        "Este pago ya se encuentra aprobado.",
+        "PAYMENT_ALREADY_APPROVED",
+      );
     }
 
     await tx.payment.update({
@@ -504,7 +607,7 @@ export async function approvePayment(session: SessionUser, paymentId: string) {
     if (
       payment.appointment.status === "COMPLETADA" &&
       payment.appointment.commission &&
-      payment.appointment.commission.status !== "LIBERADA"
+      payment.appointment.commission.status === "BLOQUEADA"
     ) {
       await tx.commission.update({
         where: { id: payment.appointment.commission.id },
